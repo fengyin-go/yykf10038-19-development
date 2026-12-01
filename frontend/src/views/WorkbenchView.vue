@@ -6,6 +6,9 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
+        <RouterLink v-if="meta.key === 'habitat' || meta.key === 'restoration'" class="btn" to="/verification" data-testid="goto-verification">
+          外站核验包工作台
+        </RouterLink>
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
@@ -27,6 +30,8 @@
         {{ item.status }}：{{ item.count }}
       </span>
     </p>
+
+    <VerificationAcceptPanel v-if="meta.key === 'restoration'" @changed="reload" />
 
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
@@ -103,6 +108,7 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import VerificationAcceptPanel from '@/components/VerificationAcceptPanel.vue'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()

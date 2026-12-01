@@ -71,6 +71,63 @@ npm run dev
 | 疫病监测 | `disease` | 监测记录 | 监测物种、疑似症状、样本送检 |
 | 植被恢复 | `restoration` | 恢复记录 | 恢复区域、恢复面积、种植物种 |
 
+## 外站核验包（栖息地评估 → 外站签回 → 植被恢复验收回填）
+
+栖息地评估可把「评估地块清单」导出为外站核验包文件，外站调查员在现场按出件边界实测签回；
+植被恢复组在「植被恢复」列表页（或独立的**外站核验包**工作台 `/verification`）核对包内实际签认面积，
+按地块办理实质验收，并把验收结果回填到栖息地评估的「接续办理记录」。
+
+任务脚本内置种子场景（栖息地评估 `#4`、恢复记录 `#4` 甲点 10 亩 / `#5` 乙点 20 亩）：
+
+1. 导出核验包：甲点 10 亩（`BV-JIA-V1`）、乙点 20 亩（`BV-YI-V1`），出件即冻结边界几何与 `sha256` 快照；
+2. 甲点由指定外站人员周岭（`EXT-YD-01`）完整签认；断线后用同一 `submission_id` 重试，幂等只记一次；
+3. 乙点边界改录更正为 `BV-YI-V2`（18.6 亩），但已出件包快照仍是 `BV-YI-V1`（20 亩）；
+4. 另一站清水河外站林雨（`EXT-QS-02`）按乙的**旧范围**提交遇雨半测签回（实测 10 亩，`partial`，状态待补测）；
+5. 以更正版 `BV-YI-V2` 冒充原包范围的签回返回 `409` 并记入被拒尝试；未指定人员（`EXT-TMP-99`）提交返回 `403`；
+6. 恢复组对无范围争议、已完整签认的甲 10 亩先行实质验收（不等整包齐备），结果回填栖息地 `#4` 接续办理记录；
+7. 乙仍待补测时验收恢复记录 `#5` 返回 `409`（未签认面积不得作为已验收），并留驳回记录；
+8. 外站负责人（`EXT-DD-03`）对同一次派出的整包两地块出具结论（先 `partial`，齐备后 `complete`）；
+9. 雨停后在**原核验包**内对乙点接续补测（同一 `package_id`，锚定 `BV-YI-V1` 完整签认 20 亩），重试幂等、不新建包；
+10. 乙旧签回同内容再次导入按内容指纹去重；乙最终按出件旧范围 20 亩验收，回执明确 `BV-YI-V2` 更正范围不溯及。
+
+核心不变量与实现位置：
+
+- 领域规则全部在 `backend/app/services/verification_service.py`（`VerificationPackageService`），路由在 `backend/app/routers/verification.py`；
+- 边界快照不可变：导出时深拷贝当前边界版本（版本号/面积/GeoJSON/哈希），签回只接受包内快照版本；边界更正只追加新版本；
+- 幂等：`submission_id`（断线重试键）+ 内容指纹（包/地块/签人/边界版本/面积/完成情况/备注）两层去重；
+- 授权：仅名册中 `designated=true` 的本单位外站人员可签回、出具结论；
+- 验收：按地块对账，`complete` 签认才形成可验面积；验收面积不得超过包内实际签认面积；通过/驳回均写入栖息地 `接续办理记录`；
+- 通用动作 `POST /api/restoration/{id}/actions {"action":"确认验收"}` 对关联核验地块的恢复记录同样强制执行上述核对。
+
+主要接口（主前缀 `/api/verification`，另挂载别名 `/api/external-verification`、`/api/external_verification`）：
+
+| 方法与路径 | 作用 |
+| --- | --- |
+| `GET /personnel` | 指定外站人员名册 |
+| `GET /plots` | 地块台账与边界版本历史 |
+| `POST /plots/{code}/boundary-corrections` | 登记边界更正新版本（不回写已出件包） |
+| `POST /packages/export` | 从栖息地评估导出核验包并冻结快照 |
+| `GET /habitat/{id}/export-package` | 一步导出并下载核验包 JSON 文件 |
+| `GET /packages` / `GET /packages/{id}` | 包列表 / 包详情与对账 |
+| `GET /packages/{id}/file` | 下载出件时核验包清单文件 |
+| `POST /packages/{id}/signbacks` | 导入现场签回（幂等去重、授权与边界校验） |
+| `POST /packages/{id}/plots/{code}/continue` | 雨停后原包内接续补测 |
+| `POST /packages/{id}/conclusion` | 外站出具覆盖整包全部地块的结论 |
+| `POST /acceptances` | 恢复组核对签认面积办理验收并回填栖息地记录 |
+| `GET /habitat/{id}/continuation-records` | 栖息地接续办理记录 |
+| `POST /scenario/run` | 一键执行上述 14 步脚本并返回逐步结果 |
+
+验证方式：
+
+```bash
+cd backend
+.venv/bin/python -m pytest tests/test_verification_package.py -q   # 24 个场景/规则用例
+.venv/bin/python scripts/verify_scenario.py                        # 经 HTTP 走完整叙事的 22 项断言
+```
+
+前端入口：左侧导航「外站核验包」（`/verification`），或「植被恢复」列表页顶部的「外站核验包核对验收」面板；
+工作台内「一键演练甲10亩/乙20亩脚本」可直接在页面上复现整条链路。
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。
